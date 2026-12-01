@@ -34,8 +34,14 @@ def make_models(x):
         ("number", make_pipeline(SimpleImputer(strategy="median", add_indicator=True), StandardScaler()), numeric),
         ("category", make_pipeline(SimpleImputer(strategy="most_frequent"), OneHotEncoder(handle_unknown="ignore", sparse_output=False)), categorical),
     ])
+    raw_numeric = [column for column in numeric if column not in {"amount_to_average", "amount_difference", "night_transaction"}]
+    raw_preprocessing = ColumnTransformer([
+        ("number", make_pipeline(SimpleImputer(strategy="median", add_indicator=True), StandardScaler()), raw_numeric),
+        ("category", make_pipeline(SimpleImputer(strategy="most_frequent"), OneHotEncoder(handle_unknown="ignore", sparse_output=False)), categorical),
+    ])
     return {
         "logistic_regression": make_pipeline(preprocessing, LogisticRegression(max_iter=1000)),
+        "regularized_logistic": make_pipeline(raw_preprocessing, LogisticRegression(C=0.03, max_iter=1000)),
         "logistic_interactions": make_pipeline(preprocessing, PolynomialFeatures(degree=2, interaction_only=True, include_bias=False), LogisticRegression(C=0.1, max_iter=2000)),
         "logistic_balanced": make_pipeline(preprocessing, LogisticRegression(C=0.1, class_weight="balanced", max_iter=1000)),
         "extra_trees": make_pipeline(preprocessing, ExtraTreesClassifier(n_estimators=300, min_samples_leaf=3, max_features=0.8, n_jobs=-1, random_state=42)),
@@ -45,7 +51,7 @@ def make_models(x):
 
 
 def best_threshold(y, probabilities):
-    candidates = np.arange(0.05, 0.801, 0.01)
+    candidates = np.arange(0.05, 0.801, 0.005)
     scores = []
     for threshold in candidates:
         predictions = (probabilities >= threshold).astype(int)

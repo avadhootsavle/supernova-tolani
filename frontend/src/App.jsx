@@ -114,12 +114,12 @@ function ModelCharts({ result, previous, cutoff }) {
 
 function ModelStory({ result, previous }) {
   const [step, setStep] = useState(0);
-  const [cutoff, setCutoff] = useState(20);
+  const [cutoff, setCutoff] = useState(14.5);
   const steps = [
-    ['Learn', 'We learn from 8,000 labeled transactions, including 778 fraud cases. Six model settings were compared using five validation folds repeated with three random splits.'],
-    ['Prepare', 'Missing numeric values use training medians. Categories such as UPI and Android are encoded as numbers. We also derive amount versus usual spending and a night-time flag. Preprocessing is learned inside each training fold.'],
+    ['Learn', 'We learn from 8,000 labeled transactions, including 778 fraud cases. Seven model settings were compared using five validation folds repeated with three random splits.'],
+    ['Prepare', 'Missing numeric values use training medians. Categories such as UPI and Android are encoded as numbers. Some candidate models also tried derived spending and time features. The selected model uses the original fields. Preprocessing is learned inside each training fold.'],
     ['Score', 'The selected logistic regression multiplies each prepared feature by a learned weight, adds a starting score, and converts the total into a probability. The contributions below are the actual terms in that calculation.'],
-    ['Decide', 'The official cutoff is 20%, selected to optimize validation F1. A score at or above it is flagged. F1 balances precision and recall. These validation results were also used to choose the model, so they are not an independent hidden-test score.'],
+    ['Decide', 'The official cutoff is 14.5%, selected to optimize validation F1. A score at or above it is flagged. F1 balances precision and recall. These validation results were also used to choose the model, so they are not an independent hidden-test score.'],
   ];
   const largest = result ? Math.max(...result.contributions.map(item => Math.abs(item.contribution)), 0.001) : 1;
   return <section id="model-story" className="model-story">
@@ -132,7 +132,7 @@ function ModelStory({ result, previous }) {
       <div className="contribution-list">{result.contributions.slice(0, 8).map(item => <div className="contribution" key={item.feature}><span>{item.feature}</span><div className="contribution-track"><i className={item.contribution >= 0 ? 'raising' : 'lowering'} style={{width: `${Math.abs(item.contribution) / largest * 100}%`}} /></div><strong>{item.contribution >= 0 ? '+' : ''}{item.contribution.toFixed(3)}</strong></div>)}</div>
       <p className="explain-note">Largest eight contributions, measured in log-odds, not percentage points. These describe this fitted model's associations.</p>
       <details><summary>See the exact calculation</summary><p>Starting score {result.intercept.toFixed(4)} + all feature contributions = {result.log_odds.toFixed(4)}.</p><p>Probability = 1 / (1 + exp(−score)) = {percent(result.risk)}.</p><table><thead><tr><th>Prepared feature</th><th>Contribution</th></tr></thead><tbody>{result.contributions.map(item => <tr key={item.feature}><td>{item.feature}</td><td>{item.contribution.toFixed(4)}</td></tr>)}</tbody></table></details>
-      <div className="threshold-lab"><h2>Where would you draw the line?</h2><p>A higher cutoff flags fewer transactions; a lower cutoff flags more. Move it to explore this transaction.</p><label>Demo cutoff: {cutoff}%<input type="range" min="1" max="99" value={cutoff} onChange={event => setCutoff(Number(event.target.value))} /></label><p aria-live="polite"><strong>{result.risk >= cutoff / 100 ? 'Flagged at this demo cutoff' : 'Below this demo cutoff'}</strong> · Official model cutoff: {percent(result.threshold)}</p><small>This slider only changes the demonstration. The submission and backend cutoff stay at {percent(result.threshold)}.</small></div>
+      <div className="threshold-lab"><h2>Where would you draw the line?</h2><p>A higher cutoff flags fewer transactions; a lower cutoff flags more. Move it to explore this transaction.</p><label>Demo cutoff: {cutoff}%<input type="range" min="1" max="99" step="0.5" value={cutoff} onChange={event => setCutoff(Number(event.target.value))} /></label><p aria-live="polite"><strong>{result.risk >= cutoff / 100 ? 'Flagged at this demo cutoff' : 'Below this demo cutoff'}</strong> · Official model cutoff: {percent(result.threshold)}</p><small>This slider only changes the demonstration. The submission and backend cutoff stay at {percent(result.threshold)}.</small></div>
     </> : <p className="empty">Analyze a transaction above to reveal its actual calculation. Then change an input and analyze again to compare the scores.</p>}
   </section>;
 }

@@ -6,11 +6,17 @@
       "recall": 0.3689,
       "precision": 0.3164
     },
+    "regularized_logistic": {
+      "threshold": 0.145,
+      "f1": 0.3426,
+      "recall": 0.4987,
+      "precision": 0.2609
+    },
     "logistic_interactions": {
-      "threshold": 0.15,
-      "f1": 0.3087,
-      "recall": 0.4512,
-      "precision": 0.2346
+      "threshold": 0.155,
+      "f1": 0.3096,
+      "recall": 0.4396,
+      "precision": 0.239
     },
     "logistic_balanced": {
       "threshold": 0.68,
@@ -25,18 +31,18 @@
       "precision": 0.2389
     },
     "hist_gradient_boosting": {
-      "threshold": 0.17,
-      "f1": 0.3286,
-      "recall": 0.4165,
-      "precision": 0.2714
+      "threshold": 0.155,
+      "f1": 0.3296,
+      "recall": 0.4524,
+      "precision": 0.2592
     },
     "shallow_boosting": {
-      "threshold": 0.16,
-      "f1": 0.3333,
-      "recall": 0.4396,
-      "precision": 0.2684
+      "threshold": 0.165,
+      "f1": 0.3359,
+      "recall": 0.4254,
+      "precision": 0.2775
     }
   },
-  "selected_model": "logistic_regression",
-  "predicted_frauds": 214
+  "selected_model": "regularized_logistic",
+  "predicted_frauds": 363
 }

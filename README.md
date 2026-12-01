@@ -11,7 +11,7 @@ python3 -m venv .venv
 .venv/bin/python make_demo.py
 ```
 
-`train.py` compares six candidates: standard, interaction, and class-balanced logistic regression; extra trees; and two histogram gradient boosting settings. Each candidate is evaluated using five stratified folds with three random splits. The three held-out probability estimates per row are averaged before choosing the model and probability threshold with the highest validation F1. The script then fits that model on all 8,000 labeled rows and writes `predictions.csv`. It checks the submission columns, row order, and binary predictions against the provided sample.
+`train.py` compares seven candidates: standard, regularized, interaction, and class-balanced logistic regression; extra trees; and two histogram gradient boosting settings. Each candidate is evaluated using five stratified folds with three random splits. The three held-out probability estimates per row are averaged before choosing the model and probability threshold with the highest validation F1. The script then fits that model on all 8,000 labeled rows and writes `predictions.csv`. It checks the submission columns, row order, and binary predictions against the provided sample.
 
 The model uses the transaction fields except `transaction_id`, plus amount relative to the account's average and a night transaction flag. Missing values are filled within each training fold, so validation does not use information from its held-out fold.
 
@@ -53,4 +53,6 @@ This is a local hackathon prototype, not a production fraud decision system. A p
 
 ## How to explain the model
 
-The selected logistic regression assigns each transaction a fraud probability from its transaction and account fields. In the model fit on all training rows, higher location risk, merchant risk, amount, recent transaction count, failed attempts, and a new device raise that probability. Older accounts tend to lower it. These are associations in this dataset, not proof that any field causes fraud. The final 0.20 cutoff was chosen for F1 on held-out predictions; it is lower than the default 0.50 because fraud is uncommon (778 of 8,000 training rows).
+The selected regularized logistic regression assigns each transaction a fraud probability from its original transaction and account fields. Regularization keeps its learned weights from becoming too extreme. In the model fit on all training rows, higher location risk, merchant risk, amount, recent transaction count, failed attempts, and a new device raise that probability. Older accounts tend to lower it. These are associations in this dataset, not proof that any field causes fraud. The final 0.145 cutoff was chosen for F1 on held-out predictions; it is lower than the default 0.50 because fraud is uncommon (778 of 8,000 training rows).
+
+The latest model comparison raised repeated-validation F1 from 0.3407 to 0.3426 and recall from 0.3689 to 0.4987. In five additional 25% holdout splits, the new model averaged 0.3454 F1 versus 0.3384 for the previous model. These are estimates, not the hidden organizer score.
