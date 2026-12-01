@@ -66,7 +66,7 @@ function Policy({ type }) {
     <h1>{privacy ? 'Privacy' : 'Terms of use'}</h1>
     {privacy ? <>
       <p>Fraud Radar runs locally at 127.0.0.1. The browser sends searches and live predictor inputs to the Python server on the same computer. The app does not send them to an external service.</p>
-      <h2>Storage</h2><p>The supplied CSV files remain in the project folder. Live predictor inputs are scored in memory and are not added to the CSV files or stored in a database. The local server may print request paths in the terminal while it runs.</p>
+      <h2>Storage</h2><p>The supplied CSV files remain in the project folder. Live predictor inputs and batch uploads are scored in memory and are not added to the CSV files. Case review status, reviewer name, notes, and change history are stored locally in .data/reviews.sqlite3. The local server may print request paths in the terminal while it runs.</p>
       <h2>Scope</h2><p>This statement describes the local hackathon app. If it is deployed publicly, review the hosting and privacy practices before using real transaction data.</p>
       <p><a href="/terms">Read terms of use</a></p>
     </> : <>
@@ -161,6 +161,32 @@ function Predictor({ explain = false }) {
   </section>;
 }
 
+function ReviewPanel({ transactionId, review, onSaved }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event) {
+    event.preventDefault(); setBusy(true); setError('');
+    const form = new FormData(event.currentTarget);
+    try {
+      const updated = await api(`/api/reviews/${encodeURIComponent(transactionId)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(form)) });
+      onSaved(updated);
+    } catch (problem) { setError(problem.message); }
+    finally { setBusy(false); }
+  }
+  return <section className="review-panel"><div className="eyebrow">HUMAN DECISION</div><h2>Review this case</h2>
+    <p>Record what you found. The model score remains a separate estimate.</p>
+    {review?.current && <p className="review-current">Current review: <strong>{review.current.status.replaceAll('_', ' ')}</strong> by {review.current.reviewer}</p>}
+    <form onSubmit={submit} key={transactionId + (review?.current?.updated_at || '')}>
+      <label>Status<select name="status" defaultValue={review?.current?.status || 'needs_review'}><option value="needs_review">Needs review</option><option value="confirmed_fraud">Confirmed fraud</option><option value="cleared">Cleared</option></select></label>
+      <label>Reviewer<input name="reviewer" maxLength="80" minLength="2" defaultValue={review?.current?.reviewer || ''} placeholder="Your name" required /></label>
+      <label>Reason for decision<textarea name="note" minLength="5" maxLength="1000" defaultValue={review?.current?.note || ''} placeholder="Record the evidence you checked" required /></label>
+      <button type="submit" disabled={busy}>{busy ? 'Saving...' : 'Save review'}</button>
+    </form>
+    {error && <p role="alert" className="review-error">{error}</p>}
+    {review?.history?.length > 0 && <details><summary>Review history ({review.history.length})</summary><ol>{review.history.map((event, index) => <li key={index}><strong>{event.status.replaceAll('_',' ')}</strong> · {event.reviewer}<br /><small>{new Date(event.created_at).toLocaleString()}</small><p>{event.note}</p></li>)}</ol></details>}
+  </section>;
+}
+
 function Dashboard() {
   const [summary, setSummary] = useState(null);
   const [summaryError, setSummaryError] = useState('');
@@ -192,7 +218,7 @@ function Dashboard() {
       <div className="grid"><section id="queue" className="card"><div className="section-head"><div><div className="eyebrow">01 / REVIEW</div><h2>Transactions to review</h2></div><span className="count">{list.total} results · top 200 shown</span></div>
         <div className="controls"><label className="sr-only" htmlFor="search">Search transaction ID</label><input id="search" type="search" placeholder="Search transaction ID" value={query} onChange={e => setQuery(e.target.value)} /><label className="sr-only" htmlFor="filter">Filter transactions</label><select id="filter" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">All transactions</option><option value="flagged">Flagged</option><option value="clear">Clear</option></select></div>
         <div className="queue" aria-live="polite">{listError && <p role="alert">{listError}</p>}{list.items.map(row => <button key={row.transaction_id} className={`case-row ${selected?.transaction_id === row.transaction_id ? 'selected' : ''}`} onClick={() => openCase(row.transaction_id)}><span><strong>{row.transaction_id}</strong><small>{row.amount.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</small></span><span className="type">{row.transaction_type}</span><span><span className={`pill ${row.fraud ? 'flag' : 'clear'}`}>{row.fraud ? 'FLAGGED' : 'CLEAR'}</span><div className="riskbar"><i style={{ width: percent(row.risk) }} /></div><small>{percent(row.risk)}</small></span></button>)}{!listError && list.items.length === 0 && <p className="empty">No transactions found.</p>}</div>
-      </section><section className="card detail"><div className="eyebrow">02 / UNDERSTAND</div><h2>A closer look</h2>{selected ? <><div className="case-id">{selected.transaction_id}</div><span className={`pill ${selected.fraud ? 'flag' : 'clear'}`}>{selected.fraud ? 'FLAGGED FOR REVIEW' : 'BELOW REVIEW THRESHOLD'}</span><div className="score">{percent(selected.risk)}</div><p>Estimated fraud probability</p><div className="riskbar"><i style={{ width: percent(selected.risk) }} /></div><div className="facts"><div className="fact"><small>Amount</small>{selected.amount.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</div><div className="fact"><small>Type</small>{selected.transaction_type}</div><div className="fact"><small>Device</small>{selected.device_type || 'Unknown'}</div><div className="fact"><small>Hour</small>{selected.transaction_hour}:00</div></div><h2>Top risk signals</h2><ol className="signals">{selected.signals.map(signal => <li key={signal}>{signal}</li>)}</ol></> : <p className="empty">Select a transaction to inspect its score.</p>}</section></div>
+      </section><section className="card detail"><div className="eyebrow">02 / UNDERSTAND</div><h2>A closer look</h2>{selected ? <><div className="case-id">{selected.transaction_id}</div><span className={`pill ${selected.fraud ? 'flag' : 'clear'}`}>{selected.fraud ? 'FLAGGED FOR REVIEW' : 'BELOW REVIEW THRESHOLD'}</span><div className="score">{percent(selected.risk)}</div><p>Estimated fraud probability</p><div className="riskbar"><i style={{ width: percent(selected.risk) }} /></div><div className="facts"><div className="fact"><small>Amount</small>{selected.amount.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</div><div className="fact"><small>Type</small>{selected.transaction_type}</div><div className="fact"><small>Device</small>{selected.device_type || 'Unknown'}</div><div className="fact"><small>Hour</small>{selected.transaction_hour}:00</div></div><h2>Top risk signals</h2><ol className="signals">{selected.signals.map(signal => <li key={signal}>{signal}</li>)}</ol><ReviewPanel transactionId={selected.transaction_id} review={selected.review} onSaved={review => { setSelected(current => ({ ...current, review })); api('/api/summary').then(setSummary); }} /></> : <p className="empty">Select a transaction to inspect its score.</p>}</section></div>
       <Predictor /><footer>Scores estimate risk from the supplied data. Model signals are associations, not proof of fraud. The official submission is predictions.csv. <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></footer>
     </main></div>;
 }

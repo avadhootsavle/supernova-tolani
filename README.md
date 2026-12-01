@@ -45,6 +45,12 @@ API routes: `GET /api/summary`, `GET /api/transactions`, `GET /api/transactions/
 
 The [CSV upload page](http://127.0.0.1:8000/batch) accepts a UTF-8 CSV with the same fields as `test.csv`, up to 2 MB and 10,000 rows. It reports missing columns, malformed rows, invalid values, and duplicate transaction IDs. A valid file returns risk scores and decisions in the original row order and offers a downloadable CSV. Uploads are handled in memory by the local server and do not replace the competition submission.
 
+The investigation queue now supports human case reviews. Select a transaction, record Needs review, Confirmed fraud, or Cleared with a reviewer name and reason, and inspect its change history. Reviews are stored in the local `.data/reviews.sqlite3` database. That directory is excluded from Git. Model predictions and human decisions are shown separately; changing a review does not alter the competition submission.
+
+## Before a public deployment
+
+This is a local hackathon prototype, not a production fraud decision system. A public service would need authenticated reviewers and roles, protected storage and backups, retention and deletion rules, encryption, monitoring, rate limiting, a deployment environment, model calibration and drift checks, and an independent evaluation on representative transaction data. The current reviewer name is self-entered, so its history is not a tamper-resistant audit log. Human decisions should remain reviewable and should not be used as new training labels without verification.
+
 ## How to explain the model
 
 The selected logistic regression assigns each transaction a fraud probability from its transaction and account fields. In the model fit on all training rows, higher location risk, merchant risk, amount, recent transaction count, failed attempts, and a new device raise that probability. Older accounts tend to lower it. These are associations in this dataset, not proof that any field causes fraud. The final 0.20 cutoff was chosen for F1 on held-out predictions; it is lower than the default 0.50 because fraud is uncommon (778 of 8,000 training rows).

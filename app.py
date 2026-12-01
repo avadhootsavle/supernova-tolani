@@ -5,6 +5,9 @@ import mimetypes
 import csv
 import io
 import re
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -17,6 +20,28 @@ from train import features, make_models
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "frontend" / "dist"
+DATA_DIR = ROOT / ".data"
+DATA_DIR.mkdir(exist_ok=True)
+REVIEW_DB = DATA_DIR / "reviews.sqlite3"
+
+
+@contextmanager
+def db():
+    connection = sqlite3.connect(REVIEW_DB, timeout=5)
+    connection.row_factory = sqlite3.Row
+    try:
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
+with db() as connection:
+    connection.execute("CREATE TABLE IF NOT EXISTS reviews (transaction_id TEXT PRIMARY KEY, status TEXT NOT NULL, reviewer TEXT NOT NULL, note TEXT NOT NULL, updated_at TEXT NOT NULL)")
+    connection.execute("CREATE TABLE IF NOT EXISTS review_events (id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_id TEXT NOT NULL, status TEXT NOT NULL, reviewer TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL)")
 train = pd.read_csv(ROOT / "train.csv")
 test = pd.read_csv(ROOT / "test.csv")
 report = json.loads((ROOT / "validation_results.json").read_text())
@@ -57,6 +82,34 @@ for i, row in test.iterrows():
                   "risk": round(float(test_scores[i]), 4),
                   "fraud": int(test_scores[i] >= threshold)})
 case_index = {row["transaction_id"]: i for i, row in enumerate(cases)}
+
+
+def review_for(transaction_id):
+    with db() as connection:
+        current = connection.execute("SELECT status, reviewer, note, updated_at FROM reviews WHERE transaction_id = ?", (transaction_id,)).fetchone()
+        events = connection.execute("SELECT status, reviewer, note, created_at FROM review_events WHERE transaction_id = ? ORDER BY id DESC LIMIT 20", (transaction_id,)).fetchall()
+    return {"current": dict(current) if current else None, "history": [dict(event) for event in events]}
+
+
+def save_review(transaction_id, payload):
+    if transaction_id not in case_index:
+        raise ValueError("Transaction not found.")
+    if not isinstance(payload, dict):
+        raise ValueError("Submit a review object.")
+    status = payload.get("status")
+    reviewer = str(payload.get("reviewer", "")).strip()
+    note = str(payload.get("note", "")).strip()
+    if status not in {"needs_review", "confirmed_fraud", "cleared"}:
+        raise ValueError("Choose Needs review, Confirmed fraud, or Cleared.")
+    if not 2 <= len(reviewer) <= 80:
+        raise ValueError("Reviewer name must contain 2 to 80 characters.")
+    if not 5 <= len(note) <= 1000:
+        raise ValueError("Review note must contain 5 to 1,000 characters.")
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with db() as connection:
+        connection.execute("INSERT INTO reviews VALUES (?, ?, ?, ?, ?) ON CONFLICT(transaction_id) DO UPDATE SET status=excluded.status, reviewer=excluded.reviewer, note=excluded.note, updated_at=excluded.updated_at", (transaction_id, status, reviewer, note, timestamp))
+        connection.execute("INSERT INTO review_events (transaction_id, status, reviewer, note, created_at) VALUES (?, ?, ?, ?, ?)", (transaction_id, status, reviewer, note, timestamp))
+    return review_for(transaction_id)
 
 numeric_fields = {
     "amount": (0, 1_000_000), "transaction_hour": (0, 23), "new_device": (0, 1),
@@ -160,9 +213,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         if url.path == "/api/summary":
+            with db() as connection:
+                reviewed = connection.execute("SELECT COUNT(*) FROM reviews").fetchone()[0]
             return self.respond(200, {"total": len(cases), "flagged": sum(c["fraud"] for c in cases),
                                       "threshold": threshold, "validation_f1": report["validation"][model_name]["f1"],
-                                      "model": model_name})
+                                      "model": model_name, "reviewed": reviewed})
         if url.path == "/api/transactions":
             params = parse_qs(url.query)
             query = params.get("q", [""])[0].strip().lower()[:50]
@@ -178,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
             if transaction_id not in case_index:
                 return self.respond(404, {"error": "Transaction not found."})
             i = case_index[transaction_id]
-            return self.respond(200, {**cases[i], "signals": explain(test.iloc[[i]])})
+            return self.respond(200, {**cases[i], "signals": explain(test.iloc[[i]]), "review": review_for(transaction_id)})
         if url.path in {"/", "/terms", "/privacy", "/how-it-works", "/batch"}:
             asset = WEB / "index.html"
         elif url.path.startswith("/assets/"):
@@ -198,7 +253,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if self.path not in {"/api/predict", "/api/batch"}:
+        review_id = self.path.removeprefix("/api/reviews/") if self.path.startswith("/api/reviews/") else None
+        if self.path not in {"/api/predict", "/api/batch"} and review_id is None:
             return self.respond(404, {"error": "Not found."})
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -209,6 +265,8 @@ class Handler(BaseHTTPRequestHandler):
                 result, status = score_csv(self.rfile.read(length))
                 return self.respond(status, result)
             payload = json.loads(self.rfile.read(length))
+            if review_id is not None:
+                return self.respond(200, save_review(review_id, payload))
             row = validate(payload)
             return self.respond(200, score(pd.DataFrame([row])))
         except (ValueError, json.JSONDecodeError) as error:
