@@ -1,0 +1,112 @@
+import { useEffect, useState } from 'react';
+
+const percent = value => `${(value * 100).toFixed(1)}%`;
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+const fields = [
+  { label: 'Amount', name: 'amount', value: 1200, step: '0.01' },
+  { label: 'Average amount', name: 'average_transaction_amount', value: 300, step: '0.01' },
+  { label: 'Transaction hour', name: 'transaction_hour', value: 2, max: 23 },
+  { label: 'Type', name: 'transaction_type', options: ['UPI', 'Card', 'NetBanking', 'Wallet'] },
+  { label: 'Device', name: 'device_type', options: ['Android', 'iOS', 'Windows', 'Mac', 'Other'] },
+  { label: 'New device', name: 'new_device', options: [['1', 'Yes'], ['0', 'No']] },
+  { label: 'Failed attempts', name: 'failed_attempts', value: 2 },
+  { label: 'Location risk (0-100)', name: 'location_risk', value: 80, max: 100 },
+  { label: 'Merchant risk (0-100)', name: 'merchant_risk', value: 75, max: 100 },
+  { label: 'Account age (days)', name: 'account_age_days', value: 120 },
+  { label: 'Previous transactions', name: 'previous_transactions', value: 30 },
+  { label: 'Transactions last hour', name: 'transactions_last_1h', value: 4 },
+  { label: 'International', name: 'international_transaction', options: [['0', 'No'], ['1', 'Yes']] },
+];
+
+function Policy({ type }) {
+  const privacy = type === 'privacy';
+  return <main className="legal">
+    <a href="/">Back to Fraud Radar</a><div className="eyebrow">LOCAL DEMO</div>
+    <h1>{privacy ? 'Privacy' : 'Terms of use'}</h1>
+    {privacy ? <>
+      <p>Fraud Radar runs locally at 127.0.0.1. The browser sends searches and live predictor inputs to the Python server on the same computer. The app does not send them to an external service.</p>
+      <h2>Storage</h2><p>The supplied CSV files remain in the project folder. Live predictor inputs are scored in memory and are not added to the CSV files or stored in a database. The local server may print request paths in the terminal while it runs.</p>
+      <h2>Scope</h2><p>This statement describes the local hackathon app. If it is deployed publicly, review the hosting and privacy practices before using real transaction data.</p>
+      <p><a href="/terms">Read terms of use</a></p>
+    </> : <>
+      <p>Fraud Radar is a hackathon prototype for exploring a supplied transaction dataset. Its scores are estimates for demonstration and competition use. Do not use them as the sole basis for real financial decisions.</p>
+      <h2>Data and availability</h2><p>The app runs on your computer and reads the project CSV files. It has no user accounts, uptime guarantee, or transaction monitoring service. The organizer's hidden labels and evaluation remain outside this app.</p>
+      <h2>Responsibility</h2><p>Review model flags with human judgment. Feature explanations describe model associations and do not establish that a transaction is fraudulent.</p>
+      <p><a href="/privacy">Read privacy information</a></p>
+    </>}
+  </main>;
+}
+
+function Metric({ label, value, note, loading }) {
+  return <div className="metric"><span>{label}</span><strong className={loading ? 'loading' : ''}>{loading ? 'Loading' : value}</strong><small>{note}</small></div>;
+}
+
+function Predictor() {
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(event) {
+    event.preventDefault(); setBusy(true); setError(''); setResult(null);
+    const payload = Object.fromEntries(new FormData(event.currentTarget));
+    try { setResult(await api('/api/predict', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })); }
+    catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  }
+  return <section id="sandbox" className="card sandbox">
+    <div className="section-head"><div><div className="eyebrow">03 / SIMULATE</div><h2>Live predictor</h2><p>Change a transaction and see the model respond.</p></div></div>
+    <form onSubmit={submit}><div className="form-grid">{fields.map(field => <label key={field.name}>{field.label}
+      {field.options ? <select name={field.name} defaultValue={Array.isArray(field.options[0]) ? field.options[0][0] : field.options[0]}>{field.options.map(option => { const [value, label] = Array.isArray(option) ? option : [option, option]; return <option key={value} value={value}>{label}</option>; })}</select>
+        : <input name={field.name} type="number" min="0" max={field.max} step={field.step || '1'} defaultValue={field.value} required />}
+    </label>)}</div><div className="form-actions"><button type="submit" disabled={busy}>{busy ? 'Analyzing...' : 'Analyze transaction'}</button>
+      <div role="status" aria-live="polite">{error && <span>{error}</span>}{result && <><strong>{result.fraud ? 'Flagged for review' : 'Below review threshold'}</strong> · {percent(result.risk)} risk<br /><small>Top signals: {result.signals.join(', ')}</small></>}</div>
+    </div></form>
+  </section>;
+}
+
+function Dashboard() {
+  const [summary, setSummary] = useState(null);
+  const [summaryError, setSummaryError] = useState('');
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+  const [list, setList] = useState({ total: 0, items: [] });
+  const [listError, setListError] = useState('');
+  const [selected, setSelected] = useState(null);
+  useEffect(() => { api('/api/summary').then(setSummary).catch(err => setSummaryError(err.message)); }, []);
+  useEffect(() => {
+    let current = true;
+    const timer = setTimeout(() => {
+      api(`/api/transactions?${new URLSearchParams({ q: query, status: filter })}`).then(data => {
+        if (current) { setList(data); setListError(''); }
+      }).catch(err => { if (current) setListError(err.message); });
+    }, 180);
+    return () => { current = false; clearTimeout(timer); };
+  }, [query, filter]);
+  useEffect(() => { if (!selected && list.items.length) openCase(list.items[0].transaction_id); }, [list, selected]);
+  async function openCase(id) {
+    try { setSelected(await api(`/api/transactions/${encodeURIComponent(id)}`)); }
+    catch (err) { setListError(err.message); }
+  }
+  return <div className="shell">
+    <aside className="sidebar"><div className="brand">FRAUD RADAR<small>SUPERNOVA 2026</small></div><nav aria-label="Main navigation"><a href="#overview" className="active">Overview</a><a href="#queue">Investigation queue</a><a href="#sandbox">Live predictor</a></nav><div className="side-note">AI assisted transaction review<br /><span>Local demo · hidden labels unavailable</span></div></aside>
+    <main id="overview"><header><div><div className="eyebrow">INTELLIGENCE DESK / LIVE MODEL</div><h1>Fraud Radar<span>.</span></h1><p>Screen transactions, inspect risk signals, and test new cases in real time.</p></div><div className="status"><i /> MODEL ONLINE</div></header>
+      {summaryError && <p role="alert">Backend unavailable: {summaryError}</p>}
+      <section className="metrics" aria-label="Model summary"><Metric label="Transactions screened" value={summary?.total.toLocaleString()} note="Hidden test set" loading={!summary} /><Metric label="Flagged for review" value={summary?.flagged} note="Model decisions" loading={!summary} /><Metric label="Decision threshold" value={summary && percent(summary.threshold)} note="Selected on validation" loading={!summary} /><Metric label="Validation F1" value={summary?.validation_f1.toFixed(4)} note="Repeated stratified folds" loading={!summary} /></section>
+      <div className="grid"><section id="queue" className="card"><div className="section-head"><div><div className="eyebrow">01 / TRIAGE</div><h2>Investigation queue</h2></div><span className="count">{list.total} results · top 200 shown</span></div>
+        <div className="controls"><label className="sr-only" htmlFor="search">Search transaction ID</label><input id="search" type="search" placeholder="Search transaction ID" value={query} onChange={e => setQuery(e.target.value)} /><label className="sr-only" htmlFor="filter">Filter transactions</label><select id="filter" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">All transactions</option><option value="flagged">Flagged</option><option value="clear">Clear</option></select></div>
+        <div className="queue" aria-live="polite">{listError && <p role="alert">{listError}</p>}{list.items.map(row => <button key={row.transaction_id} className={`case-row ${selected?.transaction_id === row.transaction_id ? 'selected' : ''}`} onClick={() => openCase(row.transaction_id)}><span><strong>{row.transaction_id}</strong><small>{row.amount.toFixed(2)}</small></span><span className="type">{row.transaction_type}</span><span><span className={`pill ${row.fraud ? 'flag' : 'clear'}`}>{row.fraud ? 'FLAGGED' : 'CLEAR'}</span><div className="riskbar"><i style={{ width: percent(row.risk) }} /></div><small>{percent(row.risk)}</small></span></button>)}{!listError && list.items.length === 0 && <p className="empty">No transactions found.</p>}</div>
+      </section><section className="card detail"><div className="eyebrow">02 / CASE FILE</div><h2>Transaction details</h2>{selected ? <><div className="case-id">{selected.transaction_id}</div><span className={`pill ${selected.fraud ? 'flag' : 'clear'}`}>{selected.fraud ? 'FLAGGED FOR REVIEW' : 'BELOW REVIEW THRESHOLD'}</span><div className="score">{percent(selected.risk)}</div><p>Estimated fraud probability</p><div className="riskbar"><i style={{ width: percent(selected.risk) }} /></div><div className="facts"><div className="fact"><small>Amount</small>{selected.amount.toFixed(2)}</div><div className="fact"><small>Type</small>{selected.transaction_type}</div><div className="fact"><small>Device</small>{selected.device_type || 'Unknown'}</div><div className="fact"><small>Hour</small>{selected.transaction_hour}:00</div></div><h2>Top risk signals</h2><ol className="signals">{selected.signals.map(signal => <li key={signal}>{signal}</li>)}</ol></> : <p className="empty">Select a transaction to inspect its score.</p>}</section></div>
+      <Predictor /><footer>Scores estimate risk from the supplied data. Model signals are associations, not proof of fraud. The official submission is predictions.csv. <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></footer>
+    </main></div>;
+}
+
+export default function App() {
+  const path = window.location.pathname;
+  if (path === '/terms' || path === '/privacy') return <Policy type={path.slice(1)} />;
+  return <Dashboard />;
+}

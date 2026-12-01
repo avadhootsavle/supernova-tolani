@@ -1,6 +1,7 @@
 """Local Fraud Radar web server. Run with .venv/bin/python app.py."""
 
 import json
+import mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -12,7 +13,7 @@ from train import features, make_models
 
 
 ROOT = Path(__file__).resolve().parent
-WEB = ROOT / "web"
+WEB = ROOT / "frontend" / "dist"
 train = pd.read_csv(ROOT / "train.csv")
 test = pd.read_csv(ROOT / "test.csv")
 report = json.loads((ROOT / "validation_results.json").read_text())
@@ -107,13 +108,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(404, {"error": "Transaction not found."})
             i = case_index[transaction_id]
             return self.respond(200, {**cases[i], "signals": explain(test.iloc[[i]])})
-        assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-                  "/styles.css": ("styles.css", "text/css"),
-                  "/terms": ("terms.html", "text/html"), "/privacy": ("privacy.html", "text/html")}
-        if url.path not in assets:
+        if url.path in {"/", "/terms", "/privacy"}:
+            asset = WEB / "index.html"
+        elif url.path.startswith("/assets/"):
+            asset = (WEB / url.path.lstrip("/")).resolve()
+            if not asset.is_relative_to(WEB.resolve()):
+                return self.respond(404, {"error": "Not found."})
+        else:
             return self.respond(404, {"error": "Not found."})
-        filename, content_type = assets[url.path]
-        body = (WEB / filename).read_bytes()
+        if not asset.is_file():
+            return self.respond(503, {"error": "React build missing. Run npm run build in frontend/."})
+        body = asset.read_bytes()
+        content_type = mimetypes.guess_type(asset.name)[0] or "application/octet-stream"
         self.send_response(200)
         self.send_header("Content-Type", content_type + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

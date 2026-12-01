@@ -29,7 +29,17 @@ Start the local web app with:
 OPENBLAS_NUM_THREADS=1 .venv/bin/python app.py
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The frontend is in `web/`; `app.py` serves it and provides the JSON API. The investigation queue, transaction details, and live predictor all request model scores from the backend. The server listens on your computer only. Press Ctrl+C to stop it.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The frontend is a React app in `frontend/`; `app.py` serves its committed production build and provides the JSON API. The investigation queue, transaction details, and live predictor all request model scores from the backend. The server listens on your computer only. Press Ctrl+C to stop it.
+
+To edit the React frontend, use Node.js 20 or 22 and run:
+
+```sh
+cd frontend
+npm ci
+npm run build
+```
+
+Then restart `app.py` to serve the new build. During development, `npm run dev` starts Vite at `http://127.0.0.1:5173` and proxies `/api` to the Python backend on port 8000.
 
 API routes: `GET /api/summary`, `GET /api/transactions`, `GET /api/transactions/<id>`, and `POST /api/predict`. The prediction endpoint validates fields before scoring. The existing `train.py` still creates the official `predictions.csv` submission.
 
