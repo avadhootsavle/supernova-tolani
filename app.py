@@ -33,7 +33,15 @@ def explain(frame):
 
 def score(frame):
     risk = float(model.predict_proba(features(frame))[0, 1])
-    return {"risk": round(risk, 4), "fraud": int(risk >= threshold), "signals": explain(frame)}
+    vector = model.steps[0][1].transform(features(frame))[0]
+    contributions = vector * weights
+    base = float(model.steps[-1][1].intercept_[0])
+    terms = [{"feature": name.split("__", 1)[-1].replace("_", " "),
+              "contribution": float(value)} for name, value in zip(names, contributions)]
+    terms.sort(key=lambda term: abs(term["contribution"]), reverse=True)
+    return {"risk": risk, "fraud": int(risk >= threshold), "signals": explain(frame),
+            "threshold": threshold, "intercept": base,
+            "log_odds": base + float(contributions.sum()), "contributions": terms}
 
 
 test_scores = model.predict_proba(features(test))[:, 1]

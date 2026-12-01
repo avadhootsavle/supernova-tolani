@@ -47,14 +47,40 @@ function Metric({ label, value, note, loading }) {
   return <div className="metric"><span>{label}</span><strong className={loading ? 'loading' : ''}>{loading ? 'Loading' : value}</strong><small>{note}</small></div>;
 }
 
+function ModelStory({ result, previous }) {
+  const [step, setStep] = useState(0);
+  const [cutoff, setCutoff] = useState(20);
+  const steps = [
+    ['Learn', 'We learn from 8,000 labeled transactions, including 778 fraud cases. Six model settings were compared using five validation folds repeated with three random splits.'],
+    ['Prepare', 'Missing numeric values use training medians. Categories such as UPI and Android are encoded as numbers. We also derive amount versus usual spending and a night-time flag. Preprocessing is learned inside each training fold.'],
+    ['Score', 'The selected logistic regression multiplies each prepared feature by a learned weight, adds a starting score, and converts the total into a probability. The contributions below are the actual terms in that calculation.'],
+    ['Decide', 'The official cutoff is 20%, selected to optimize validation F1. A score at or above it is flagged. F1 balances precision and recall. These validation results were also used to choose the model, so they are not an independent hidden-test score.'],
+  ];
+  const largest = result ? Math.max(...result.contributions.map(item => Math.abs(item.contribution)), 0.001) : 1;
+  return <section id="model-story" className="model-story">
+    <div className="eyebrow">THE THINKING BEHIND THE SCORE</div><h2>Follow the model's journey</h2>
+    <div className="journey" role="group" aria-label="Model walkthrough">{steps.map(([title], index) => <button type="button" key={title} aria-pressed={step === index} onClick={() => setStep(index)}><small>0{index + 1}</small>{title}</button>)}</div>
+    <p className="journey-copy" aria-live="polite">{steps[step][1]}</p>
+    {result ? <>
+      <div className="explanation-heading"><div><h2>Why this score?</h2><p>Positive contributions raise the score. Negative contributions lower it.</p></div><strong className="explain-score">{percent(result.risk)}</strong></div>
+      {previous && <p className="comparison">Previous run: {percent(previous.risk)}. This run changed by {((result.risk - previous.risk) * 100).toFixed(1)} percentage points.</p>}
+      <div className="contribution-list">{result.contributions.slice(0, 8).map(item => <div className="contribution" key={item.feature}><span>{item.feature}</span><div className="contribution-track"><i className={item.contribution >= 0 ? 'raising' : 'lowering'} style={{width: `${Math.abs(item.contribution) / largest * 100}%`}} /></div><strong>{item.contribution >= 0 ? '+' : ''}{item.contribution.toFixed(3)}</strong></div>)}</div>
+      <p className="explain-note">Largest eight contributions, measured in log-odds, not percentage points. These describe this fitted model's associations.</p>
+      <details><summary>See the exact calculation</summary><p>Starting score {result.intercept.toFixed(4)} + all feature contributions = {result.log_odds.toFixed(4)}.</p><p>Probability = 1 / (1 + exp(−score)) = {percent(result.risk)}.</p><table><thead><tr><th>Prepared feature</th><th>Contribution</th></tr></thead><tbody>{result.contributions.map(item => <tr key={item.feature}><td>{item.feature}</td><td>{item.contribution.toFixed(4)}</td></tr>)}</tbody></table></details>
+      <div className="threshold-lab"><h2>Where would you draw the line?</h2><p>A higher cutoff flags fewer transactions; a lower cutoff flags more. Move it to explore this transaction.</p><label>Demo cutoff: {cutoff}%<input type="range" min="1" max="99" value={cutoff} onChange={event => setCutoff(Number(event.target.value))} /></label><p aria-live="polite"><strong>{result.risk >= cutoff / 100 ? 'Flagged at this demo cutoff' : 'Below this demo cutoff'}</strong> · Official model cutoff: {percent(result.threshold)}</p><small>This slider only changes the demonstration. The submission and backend cutoff stay at {percent(result.threshold)}.</small></div>
+    </> : <p className="empty">Analyze a transaction above to reveal its actual calculation. Then change an input and analyze again to compare the scores.</p>}
+  </section>;
+}
+
 function Predictor() {
   const [result, setResult] = useState(null);
+  const [previous, setPrevious] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   async function submit(event) {
-    event.preventDefault(); setBusy(true); setError(''); setResult(null);
+    event.preventDefault(); setBusy(true); setError('');
     const payload = Object.fromEntries(new FormData(event.currentTarget));
-    try { setResult(await api('/api/predict', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })); }
+    try { const next = await api('/api/predict', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); setPrevious(result); setResult(next); }
     catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
@@ -66,6 +92,7 @@ function Predictor() {
     </label>)}</div><div className="form-actions"><button type="submit" disabled={busy}>{busy ? 'Analyzing...' : 'Analyze transaction'}</button>
       <div role="status" aria-live="polite">{error && <span>{error}</span>}{result && <><strong>{result.fraud ? 'Flagged for review' : 'Below review threshold'}</strong> · {percent(result.risk)} risk<br /><small>Top signals: {result.signals.join(', ')}</small></>}</div>
     </div></form>
+    <ModelStory result={result} previous={previous} />
   </section>;
 }
 
@@ -93,7 +120,7 @@ function Dashboard() {
     catch (err) { setListError(err.message); }
   }
   return <div className="shell">
-    <aside className="sidebar"><div className="brand"><span className="local-word" lang="hi">सतर्क</span>FRAUD RADAR<small>SUPERNOVA / TRANSACTION INTELLIGENCE</small></div><nav aria-label="Main navigation"><a href="#overview" className="active">Overview</a><a href="#queue">Investigation queue</a><a href="#sandbox">Live predictor</a></nav><div className="side-note"><span className="side-caption" lang="hi">हर लेनदेन पर नज़र</span><br /><span>Thoughtful review.<br />Clearer decisions.</span></div></aside>
+    <aside className="sidebar"><div className="brand"><span className="local-word" lang="hi">सतर्क</span>FRAUD RADAR<small>SUPERNOVA / TRANSACTION INTELLIGENCE</small></div><nav aria-label="Main navigation"><a href="#overview" className="active">Overview</a><a href="#queue">Investigation queue</a><a href="#sandbox">Live predictor</a><a href="#model-story">How it works</a></nav><div className="side-note"><span className="side-caption" lang="hi">हर लेनदेन पर नज़र</span><br /><span>Thoughtful review.<br />Clearer decisions.</span></div></aside>
     <main id="overview"><header><div><div className="eyebrow">YOUR TRANSACTION REVIEW DESK</div><h1>Every transaction.<br /><em>A closer look.</em></h1><p>Understand the signals behind everyday digital payments.<br />Review with context. Decide with care.</p></div><div className="status"><i /> {summary ? "Model connected" : "Connecting model"}</div></header>
       {summaryError && <p role="alert">Backend unavailable: {summaryError}</p>}
       <section className="metrics" aria-label="Model summary"><Metric label="Transactions screened" value={summary?.total.toLocaleString()} note="Hidden test set" loading={!summary} /><Metric label="Flagged for review" value={summary?.flagged} note="Model decisions" loading={!summary} /><Metric label="Decision threshold" value={summary && percent(summary.threshold)} note="Selected on validation" loading={!summary} /><Metric label="Validation F1" value={summary?.validation_f1.toFixed(4)} note="Repeated stratified folds" loading={!summary} /></section>
