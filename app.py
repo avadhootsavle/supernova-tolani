@@ -116,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(404, {"error": "Transaction not found."})
             i = case_index[transaction_id]
             return self.respond(200, {**cases[i], "signals": explain(test.iloc[[i]])})
-        if url.path in {"/", "/terms", "/privacy"}:
+        if url.path in {"/", "/terms", "/privacy", "/how-it-works"}:
             asset = WEB / "index.html"
         elif url.path.startswith("/assets/"):
             asset = (WEB / url.path.lstrip("/")).resolve()

@@ -47,6 +47,36 @@ function Metric({ label, value, note, loading }) {
   return <div className="metric"><span>{label}</span><strong className={loading ? 'loading' : ''}>{loading ? 'Loading' : value}</strong><small>{note}</small></div>;
 }
 
+function ModelCharts({ result, previous, cutoff }) {
+  const extent = Math.max(8, Math.abs(result.log_odds) + 1);
+  const x = score => 54 + (score + extent) / (2 * extent) * 500;
+  const y = probability => 230 - probability * 180;
+  const path = Array.from({ length: 101 }, (_, index) => {
+    const score = -extent + index * 2 * extent / 100;
+    return `${index ? 'L' : 'M'}${x(score)},${y(1 / (1 + Math.exp(-score)))}`;
+  }).join(' ');
+  return <div className="model-charts">
+    <figure><figcaption><h2>From score to probability</h2><p>The curve converts the model's weighted score into a probability.</p></figcaption>
+      <svg viewBox="0 0 610 280" role="img" aria-label={`Logistic curve: model score ${result.log_odds.toFixed(2)} gives ${percent(result.risk)} risk. Demo threshold ${cutoff} percent.`}>
+        <line x1="54" x2="554" y1="230" y2="230" className="chart-axis" /><line x1="54" x2="54" y1="50" y2="230" className="chart-axis" />
+        {[0, .5, 1].map(value => <g key={value}><text x="42" y={y(value) + 4} textAnchor="end">{value * 100}%</text></g>)}
+        <path d={path} fill="none" stroke="var(--accent)" strokeWidth="3" />
+        <line x1="54" x2="554" y1={y(cutoff / 100)} y2={y(cutoff / 100)} stroke="var(--alert)" strokeDasharray="6 4" />
+        <text x="554" y={y(cutoff / 100) - 8} textAnchor="end">Demo cutoff {cutoff}%</text>
+        <line x1={x(result.log_odds)} x2={x(result.log_odds)} y1={y(result.risk)} y2="230" stroke="var(--muted)" />
+        <circle cx={x(result.log_odds)} cy={y(result.risk)} r="6" fill="var(--alert)" />
+        <text x={x(result.log_odds)} y="250" textAnchor="middle">Score {result.log_odds.toFixed(2)}</text><text x="304" y="273" textAnchor="middle">Weighted model score (log-odds)</text>
+      </svg>
+    </figure>
+    <figure><figcaption><h2>Compare your experiments</h2><p>Change an input and analyze again to compare probabilities.</p></figcaption>
+      <svg viewBox="0 0 610 190" role="img" aria-label={`Current risk ${percent(result.risk)}${previous ? ', previous risk ' + percent(previous.risk) : ', no previous run yet'}`}>
+        {[{label:'Previous',risk:previous?.risk},{label:'Current',risk:result.risk}].map((row, index) => <g key={row.label}><text x="15" y={58 + index * 65}>{row.label}</text><rect x="100" y={35 + index * 65} width="380" height="32" fill="var(--line)" />{row.risk != null && <rect x="100" y={35 + index * 65} width={380 * row.risk} height="32" fill={index ? 'var(--accent)' : 'var(--muted)'} />}<text x="495" y={58 + index * 65}>{row.risk == null ? 'No run yet' : percent(row.risk)}</text></g>)}
+        <text x="100" y="165">0%</text><text x="480" y="165" textAnchor="end">100%</text>
+      </svg>
+    </figure>
+  </div>;
+}
+
 function ModelStory({ result, previous }) {
   const [step, setStep] = useState(0);
   const [cutoff, setCutoff] = useState(20);
@@ -62,7 +92,7 @@ function ModelStory({ result, previous }) {
     <div className="journey" role="group" aria-label="Model walkthrough">{steps.map(([title], index) => <button type="button" key={title} aria-pressed={step === index} onClick={() => setStep(index)}><small>0{index + 1}</small>{title}</button>)}</div>
     <p className="journey-copy" aria-live="polite">{steps[step][1]}</p>
     {result ? <>
-      <div className="explanation-heading"><div><h2>Why this score?</h2><p>Positive contributions raise the score. Negative contributions lower it.</p></div><strong className="explain-score">{percent(result.risk)}</strong></div>
+      <ModelCharts result={result} previous={previous} cutoff={cutoff} /><div className="explanation-heading"><div><h2>Why this score?</h2><p>Positive contributions raise the score. Negative contributions lower it.</p></div><strong className="explain-score">{percent(result.risk)}</strong></div>
       {previous && <p className="comparison">Previous run: {percent(previous.risk)}. This run changed by {((result.risk - previous.risk) * 100).toFixed(1)} percentage points.</p>}
       <div className="contribution-list">{result.contributions.slice(0, 8).map(item => <div className="contribution" key={item.feature}><span>{item.feature}</span><div className="contribution-track"><i className={item.contribution >= 0 ? 'raising' : 'lowering'} style={{width: `${Math.abs(item.contribution) / largest * 100}%`}} /></div><strong>{item.contribution >= 0 ? '+' : ''}{item.contribution.toFixed(3)}</strong></div>)}</div>
       <p className="explain-note">Largest eight contributions, measured in log-odds, not percentage points. These describe this fitted model's associations.</p>
@@ -72,7 +102,7 @@ function ModelStory({ result, previous }) {
   </section>;
 }
 
-function Predictor() {
+function Predictor({ explain = false }) {
   const [result, setResult] = useState(null);
   const [previous, setPrevious] = useState(null);
   const [error, setError] = useState('');
@@ -92,7 +122,7 @@ function Predictor() {
     </label>)}</div><div className="form-actions"><button type="submit" disabled={busy}>{busy ? 'Analyzing...' : 'Analyze transaction'}</button>
       <div role="status" aria-live="polite">{error && <span>{error}</span>}{result && <><strong>{result.fraud ? 'Flagged for review' : 'Below review threshold'}</strong> · {percent(result.risk)} risk<br /><small>Top signals: {result.signals.join(', ')}</small></>}</div>
     </div></form>
-    <ModelStory result={result} previous={previous} />
+    {explain ? <ModelStory result={result} previous={previous} /> : <p className="explainer-link"><a href="/how-it-works">Explore the model visually on the How it works page</a></p>}
   </section>;
 }
 
@@ -120,7 +150,7 @@ function Dashboard() {
     catch (err) { setListError(err.message); }
   }
   return <div className="shell">
-    <aside className="sidebar"><div className="brand"><span className="local-word" lang="hi">सतर्क</span>FRAUD RADAR<small>SUPERNOVA / TRANSACTION INTELLIGENCE</small></div><nav aria-label="Main navigation"><a href="#overview" className="active">Overview</a><a href="#queue">Investigation queue</a><a href="#sandbox">Live predictor</a><a href="#model-story">How it works</a></nav><div className="side-note"><span className="side-caption" lang="hi">हर लेनदेन पर नज़र</span><br /><span>Thoughtful review.<br />Clearer decisions.</span></div></aside>
+    <aside className="sidebar"><div className="brand"><span className="local-word" lang="hi">सतर्क</span>FRAUD RADAR<small>SUPERNOVA / TRANSACTION INTELLIGENCE</small></div><nav aria-label="Main navigation"><a href="#overview" className="active">Overview</a><a href="#queue">Investigation queue</a><a href="#sandbox">Live predictor</a><a href="/how-it-works">How it works</a></nav><div className="side-note"><span className="side-caption" lang="hi">हर लेनदेन पर नज़र</span><br /><span>Thoughtful review.<br />Clearer decisions.</span></div></aside>
     <main id="overview"><header><div><div className="eyebrow">YOUR TRANSACTION REVIEW DESK</div><h1>Every transaction.<br /><em>A closer look.</em></h1><p>Understand the signals behind everyday digital payments.<br />Review with context. Decide with care.</p></div><div className="status"><i /> {summary ? "Model connected" : "Connecting model"}</div></header>
       {summaryError && <p role="alert">Backend unavailable: {summaryError}</p>}
       <section className="metrics" aria-label="Model summary"><Metric label="Transactions screened" value={summary?.total.toLocaleString()} note="Hidden test set" loading={!summary} /><Metric label="Flagged for review" value={summary?.flagged} note="Model decisions" loading={!summary} /><Metric label="Decision threshold" value={summary && percent(summary.threshold)} note="Selected on validation" loading={!summary} /><Metric label="Validation F1" value={summary?.validation_f1.toFixed(4)} note="Repeated stratified folds" loading={!summary} /></section>
@@ -134,6 +164,7 @@ function Dashboard() {
 
 export default function App() {
   const path = window.location.pathname;
-  if (path === '/terms' || path === '/privacy') return <Policy type={path.slice(1)} />;
+  if (path === '/how-it-works') return <main className="explain-page"><a className="back-link" href="/">Back to transaction dashboard</a><header><div><div className="eyebrow">SATARK / MODEL EXPLORER</div><h1>See how a<br /><em>decision takes shape.</em></h1><p>A visual guide to the actual model. Enter a transaction, inspect the curve, and explore the cutoff.</p></div></header><Predictor explain /><footer>Graphs show the fitted model's calculations and associations. The demo cutoff does not change the official submission. <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></footer></main>;
+  if (path === '/terms'  || path === '/privacy') return <Policy type={path.slice(1)} />;
   return <Dashboard />;
 }
