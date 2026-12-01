@@ -82,31 +82,231 @@ function Metric({ label, value, note, loading }) {
   return <div className="metric"><span>{label}</span><strong className={loading ? 'loading' : ''}>{loading ? 'Loading' : value}</strong><small>{note}</small></div>;
 }
 
+const SCENARIO_PRESETS = [
+  {
+    id: 'suspicious',
+    label: 'High-risk 2 AM transfer',
+    tag: 'Likely Fraud',
+    values: {
+      amount: 3200,
+      average_transaction_amount: 240,
+      transaction_hour: 2,
+      transaction_type: 'NetBanking',
+      device_type: 'Windows',
+      new_device: '1',
+      failed_attempts: 3,
+      location_risk: 88,
+      merchant_risk: 82,
+      account_age_days: 45,
+      previous_transactions: 12,
+      transactions_last_1h: 5,
+      international_transaction: '1',
+    },
+  },
+  {
+    id: 'borderline',
+    label: 'Velocity spike (borderline)',
+    tag: 'Borderline',
+    values: {
+      amount: 950,
+      average_transaction_amount: 320,
+      transaction_hour: 19,
+      transaction_type: 'Card',
+      device_type: 'Android',
+      new_device: '1',
+      failed_attempts: 1,
+      location_risk: 58,
+      merchant_risk: 62,
+      account_age_days: 410,
+      previous_transactions: 85,
+      transactions_last_1h: 4,
+      international_transaction: '0',
+    },
+  },
+  {
+    id: 'safe',
+    label: 'Routine morning UPI',
+    tag: 'Likely Clear',
+    values: {
+      amount: 145,
+      average_transaction_amount: 210,
+      transaction_hour: 10,
+      transaction_type: 'UPI',
+      device_type: 'Android',
+      new_device: '0',
+      failed_attempts: 0,
+      location_risk: 14,
+      merchant_risk: 18,
+      account_age_days: 1420,
+      previous_transactions: 340,
+      transactions_last_1h: 1,
+      international_transaction: '0',
+    },
+  },
+];
+
+function RiskGauge({ risk, cutoff }) {
+  const clamped = Math.max(0, Math.min(1, risk));
+  const cutoffFrac = Math.max(0, Math.min(1, cutoff / 100));
+  const radius = 84;
+  const cx = 110;
+  const cy = 108;
+  const circumference = Math.PI * radius;
+  const dashOffset = circumference * (1 - clamped);
+  const cutoffAngle = Math.PI * (1 - cutoffFrac);
+  const needleX1 = cx + (radius - 12) * Math.cos(cutoffAngle);
+  const needleY1 = cy - (radius - 12) * Math.sin(cutoffAngle);
+  const needleX2 = cx + (radius + 10) * Math.cos(cutoffAngle);
+  const needleY2 = cy - (radius + 10) * Math.sin(cutoffAngle);
+  const isFlagged = clamped >= cutoffFrac;
+
+  return (
+    <div className="risk-gauge-card">
+      <svg viewBox="0 0 220 132" className="risk-gauge-svg" role="img" aria-label={`Estimated risk ${percent(clamped)} against ${cutoff}% cutoff`}>
+        <path
+          d={`M ${cx - radius} ${cy} A ${radius} ${radius} 0 0 1 ${cx + radius} ${cy}`}
+          fill="none"
+          stroke="var(--line)"
+          strokeWidth="14"
+          strokeLinecap="round"
+        />
+        <path
+          d={`M ${cx - radius} ${cy} A ${radius} ${radius} 0 0 1 ${cx + radius} ${cy}`}
+          fill="none"
+          stroke={isFlagged ? 'var(--alert)' : 'var(--accent)'}
+          strokeWidth="14"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          style={{ transition: 'stroke-dashoffset 0.45s ease, stroke 0.25s ease' }}
+        />
+        <line
+          x1={needleX1}
+          y1={needleY1}
+          x2={needleX2}
+          y2={needleY2}
+          stroke="var(--ink)"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+        <text x={cx} y={cy - 18} textAnchor="middle" className="gauge-value">
+          {percent(clamped)}
+        </text>
+        <text x={cx} y={cy + 2} textAnchor="middle" className="gauge-sub">
+          FRAUD PROBABILITY
+        </text>
+        <text x={cx - radius} y={cy + 20} textAnchor="middle" className="gauge-bound">0%</text>
+        <text x={cx + radius} y={cy + 20} textAnchor="middle" className="gauge-bound">100%</text>
+      </svg>
+      <div className={`gauge-verdict ${isFlagged ? 'flagged' : 'cleared'}`}>
+        {isFlagged ? 'Flagged at demo cutoff' : 'Cleared at demo cutoff'}
+      </div>
+    </div>
+  );
+}
+
 function ModelCharts({ result, previous, cutoff }) {
+  const [hoverScore, setHoverScore] = useState(null);
   const extent = Math.max(8, Math.abs(result.log_odds) + 1);
   const x = score => 54 + (score + extent) / (2 * extent) * 500;
   const y = probability => 230 - probability * 180;
+  const cutoffProb = cutoff / 100;
+  const cutoffLogOdds = Math.log(cutoffProb / (1 - cutoffProb));
   const path = Array.from({ length: 101 }, (_, index) => {
     const score = -extent + index * 2 * extent / 100;
     return `${index ? 'L' : 'M'}${x(score)},${y(1 / (1 + Math.exp(-score)))}`;
   }).join(' ');
+
+  const clampedCutoffX = Math.max(54, Math.min(554, x(cutoffLogOdds)));
+  const activeScore = hoverScore !== null ? hoverScore : result.log_odds;
+  const activeProb = 1 / (1 + Math.exp(-activeScore));
+
   return <div className="model-charts">
-    <figure><figcaption><h2>From score to probability</h2><p>The curve converts the model's weighted score into a probability.</p></figcaption>
-      <svg viewBox="0 0 610 280" role="img" aria-label={`Logistic curve: model score ${result.log_odds.toFixed(2)} gives ${percent(result.risk)} risk. Demo threshold ${cutoff} percent.`}>
-        <line x1="54" x2="554" y1="230" y2="230" className="chart-axis" /><line x1="54" x2="54" y1="50" y2="230" className="chart-axis" />
-        {[0, .5, 1].map(value => <g key={value}><text x="42" y={y(value) + 4} textAnchor="end">{value * 100}%</text></g>)}
+    <figure>
+      <figcaption>
+        <h2>From score to probability</h2>
+        <p>Move across the S-curve to inspect how log-odds map to fraud probability. The shaded region marks scores flagged at your {cutoff}% demo cutoff.</p>
+      </figcaption>
+      <svg
+        viewBox="0 0 610 285"
+        role="img"
+        aria-label={`Logistic curve: model score ${result.log_odds.toFixed(2)} gives ${percent(result.risk)} risk. Demo threshold ${cutoff} percent.`}
+        onMouseMove={e => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const relX = ((e.clientX - rect.left) / rect.width) * 610;
+          if (relX >= 54 && relX <= 554) {
+            const score = ((relX - 54) / 500) * (2 * extent) - extent;
+            setHoverScore(score);
+          } else {
+            setHoverScore(null);
+          }
+        }}
+        onMouseLeave={() => setHoverScore(null)}
+        className="interactive-svg"
+      >
+        <rect
+          x={clampedCutoffX}
+          y="50"
+          width={Math.max(0, 554 - clampedCutoffX)}
+          height="180"
+          fill="var(--alert)"
+          opacity="0.08"
+        />
+        <line x1="54" x2="554" y1="230" y2="230" className="chart-axis" />
+        <line x1="54" x2="54" y1="50" y2="230" className="chart-axis" />
+        {[0, .5, 1].map(value => (
+          <g key={value}>
+            <line x1="54" x2="554" y1={y(value)} y2={y(value)} stroke="var(--line)" strokeDasharray="2 4" opacity="0.6" />
+            <text x="42" y={y(value) + 4} textAnchor="end">{value * 100}%</text>
+          </g>
+        ))}
         <path d={path} fill="none" stroke="var(--accent)" strokeWidth="3" />
-        <line x1="54" x2="554" y1={y(cutoff / 100)} y2={y(cutoff / 100)} stroke="var(--alert)" strokeDasharray="6 4" />
-        <text x="554" y={y(cutoff / 100) - 8} textAnchor="end">Demo cutoff {cutoff}%</text>
-        <line x1={x(result.log_odds)} x2={x(result.log_odds)} y1={y(result.risk)} y2="230" stroke="var(--muted)" />
-        <circle cx={x(result.log_odds)} cy={y(result.risk)} r="6" fill="var(--alert)" />
-        <text x={x(result.log_odds)} y="250" textAnchor="middle">Score {result.log_odds.toFixed(2)}</text><text x="304" y="273" textAnchor="middle">Weighted model score (log-odds)</text>
+        <line x1="54" x2="554" y1={y(cutoffProb)} y2={y(cutoffProb)} stroke="var(--alert)" strokeDasharray="6 4" strokeWidth="1.5" />
+        <text x="554" y={y(cutoffProb) - 8} textAnchor="end" fill="var(--alert)">Demo cutoff {cutoff}%</text>
+        <line x1={x(result.log_odds)} x2={x(result.log_odds)} y1={y(result.risk)} y2="230" stroke="var(--muted)" strokeDasharray="3 3" />
+        <circle cx={x(result.log_odds)} cy={y(result.risk)} r="7" fill="var(--alert)" stroke="var(--panel)" strokeWidth="2" />
+        {hoverScore !== null && (
+          <g>
+            <line x1={x(activeScore)} x2={x(activeScore)} y1="50" y2="230" stroke="var(--ink)" strokeOpacity="0.25" />
+            <circle cx={x(activeScore)} cy={y(activeProb)} r="5" fill="var(--ink)" />
+            <rect x={Math.min(430, Math.max(60, x(activeScore) - 58))} y="14" width="132" height="28" rx="3" fill="var(--ink)" />
+            <text x={Math.min(496, Math.max(126, x(activeScore) + 8))} y="32" textAnchor="middle" style={{ fill: 'var(--panel)', fontSize: '11px' }}>
+              {activeScore.toFixed(2)} → {percent(activeProb)}
+            </text>
+          </g>
+        )}
+        <text x={x(result.log_odds)} y="250" textAnchor="middle">Score {result.log_odds.toFixed(2)}</text>
+        <text x="304" y="274" textAnchor="middle">Weighted model score (log-odds)</text>
       </svg>
     </figure>
-    <figure><figcaption><h2>Compare your experiments</h2><p>Change an input and analyze again to compare probabilities.</p></figcaption>
+    <figure>
+      <figcaption>
+        <h2>Compare your experiments</h2>
+        <p>Switch presets or tweak any input to compare the new probability against your previous run.</p>
+      </figcaption>
       <svg viewBox="0 0 610 190" role="img" aria-label={`Current risk ${percent(result.risk)}${previous ? ', previous risk ' + percent(previous.risk) : ', no previous run yet'}`}>
-        {[{label:'Previous',risk:previous?.risk},{label:'Current',risk:result.risk}].map((row, index) => <g key={row.label}><text x="15" y={58 + index * 65}>{row.label}</text><rect x="100" y={35 + index * 65} width="380" height="32" fill="var(--line)" />{row.risk != null && <rect x="100" y={35 + index * 65} width={380 * row.risk} height="32" fill={index ? 'var(--accent)' : 'var(--muted)'} />}<text x="495" y={58 + index * 65}>{row.risk == null ? 'No run yet' : percent(row.risk)}</text></g>)}
-        <text x="100" y="165">0%</text><text x="480" y="165" textAnchor="end">100%</text>
+        {[{label:'Previous',risk:previous?.risk},{label:'Current',risk:result.risk}].map((row, index) => (
+          <g key={row.label}>
+            <text x="15" y={58 + index * 65}>{row.label}</text>
+            <rect x="100" y={35 + index * 65} width="380" height="32" rx="2" fill="var(--line)" opacity="0.45" />
+            {row.risk != null && (
+              <rect
+                x="100"
+                y={35 + index * 65}
+                width={Math.max(2, 380 * row.risk)}
+                height="32"
+                rx="2"
+                fill={index ? (row.risk >= cutoffProb ? 'var(--alert)' : 'var(--accent)') : 'var(--muted)'}
+                style={{ transition: 'width 0.35s ease' }}
+              />
+            )}
+            <line x1={100 + 380 * cutoffProb} x2={100 + 380 * cutoffProb} y1="28" y2="145" stroke="var(--alert)" strokeDasharray="4 3" opacity="0.7" />
+            <text x="495" y={58 + index * 65}>{row.risk == null ? 'No run yet' : percent(row.risk)}</text>
+          </g>
+        ))}
+        <text x="100" y="168">0%</text>
+        <text x={100 + 380 * cutoffProb} y="168" textAnchor="middle" fill="var(--alert)">Cutoff {cutoff}%</text>
+        <text x="480" y="168" textAnchor="end">100%</text>
       </svg>
     </figure>
   </div>;
@@ -115,48 +315,229 @@ function ModelCharts({ result, previous, cutoff }) {
 function ModelStory({ result, previous }) {
   const [step, setStep] = useState(0);
   const [cutoff, setCutoff] = useState(14.5);
+  const [selectedFeature, setSelectedFeature] = useState(null);
   const steps = [
-    ['Learn', 'We learn from 8,000 labeled transactions, including 778 fraud cases. Seven model settings were compared using five validation folds repeated with three random splits.'],
-    ['Prepare', 'Missing numeric values use training medians. Categories such as UPI and Android are encoded as numbers. Some candidate models also tried derived spending and time features. The selected model uses the original fields. Preprocessing is learned inside each training fold.'],
-    ['Score', 'The selected logistic regression multiplies each prepared feature by a learned weight, adds a starting score, and converts the total into a probability. The contributions below are the actual terms in that calculation.'],
-    ['Decide', 'The official cutoff is 14.5%, selected to optimize validation F1. A score at or above it is flagged. F1 balances precision and recall. These validation results were also used to choose the model, so they are not an independent hidden-test score.'],
+    ['Learn', '8,000 labeled rows · 778 frauds', 'We learn from 8,000 labeled transactions, including 778 fraud cases. Seven model settings were compared using five validation folds repeated with three random splits.'],
+    ['Prepare', 'Medians & one-hot encoding', 'Missing numeric values use training medians. Categories such as UPI and Android are encoded as numbers. Preprocessing is learned inside each training fold to prevent leakage.'],
+    ['Score', 'Weighted sum → log-odds', 'The selected logistic regression multiplies each prepared feature by a learned weight, adds a starting score, and converts the total into a probability via the S-curve.'],
+    ['Decide', '14.5% F1-optimal cutoff', 'The official cutoff is 14.5%, selected to optimize validation F1. A score at or above it is flagged. F1 balances precision and recall on imbalanced fraud data.'],
   ];
   const largest = result ? Math.max(...result.contributions.map(item => Math.abs(item.contribution)), 0.001) : 1;
+  const cutoffZone = cutoff < 12 ? 'Aggressive — catches more fraud, raises false alarms' : cutoff <= 25 ? 'Balanced — near the F1-optimal operating zone' : 'Conservative — fewer false alarms, may miss subtle fraud';
+
   return <section id="model-story" className="model-story">
     <div className="eyebrow">THE THINKING BEHIND THE SCORE</div><h2>Follow the model's journey</h2>
-    <div className="journey" role="group" aria-label="Model walkthrough">{steps.map(([title], index) => <button type="button" key={title} aria-pressed={step === index} onClick={() => setStep(index)}><small>0{index + 1}</small>{title}</button>)}</div>
-    <p className="journey-copy" aria-live="polite">{steps[step][1]}</p>
+    <div className="journey" role="group" aria-label="Model walkthrough">
+      {steps.map(([title, badge], index) => (
+        <button type="button" key={title} aria-pressed={step === index} onClick={() => setStep(index)}>
+          <small>0{index + 1}</small>
+          <strong>{title}</strong>
+          <span className="journey-badge">{badge}</span>
+        </button>
+      ))}
+    </div>
+    <p className="journey-copy" aria-live="polite">{steps[step][2]}</p>
     {result ? <>
-      <ModelCharts result={result} previous={previous} cutoff={cutoff} /><div className="explanation-heading"><div><h2>Why this score?</h2><p>Positive contributions raise the score. Negative contributions lower it.</p></div><strong className="explain-score">{percent(result.risk)}</strong></div>
-      {previous && <p className="comparison">Previous run: {percent(previous.risk)}. This run changed by {((result.risk - previous.risk) * 100).toFixed(1)} percentage points.</p>}
-      <div className="contribution-list">{result.contributions.slice(0, 8).map(item => <div className="contribution" key={item.feature}><span>{item.feature}</span><div className="contribution-track"><i className={item.contribution >= 0 ? 'raising' : 'lowering'} style={{width: `${Math.abs(item.contribution) / largest * 100}%`}} /></div><strong>{item.contribution >= 0 ? '+' : ''}{item.contribution.toFixed(3)}</strong></div>)}</div>
-      <p className="explain-note">Largest eight contributions, measured in log-odds, not percentage points. These describe this fitted model's associations.</p>
-      <details><summary>See the exact calculation</summary><p>Starting score {result.intercept.toFixed(4)} + all feature contributions = {result.log_odds.toFixed(4)}.</p><p>Probability = 1 / (1 + exp(−score)) = {percent(result.risk)}.</p><table><thead><tr><th>Prepared feature</th><th>Contribution</th></tr></thead><tbody>{result.contributions.map(item => <tr key={item.feature}><td>{item.feature}</td><td>{item.contribution.toFixed(4)}</td></tr>)}</tbody></table></details>
-      <div className="threshold-lab"><h2>Where would you draw the line?</h2><p>A higher cutoff flags fewer transactions; a lower cutoff flags more. Move it to explore this transaction.</p><label>Demo cutoff: {cutoff}%<input type="range" min="1" max="99" step="0.5" value={cutoff} onChange={event => setCutoff(Number(event.target.value))} /></label><p aria-live="polite"><strong>{result.risk >= cutoff / 100 ? 'Flagged at this demo cutoff' : 'Below this demo cutoff'}</strong> · Official model cutoff: {percent(result.threshold)}</p><small>This slider only changes the demonstration. The submission and backend cutoff stay at {percent(result.threshold)}.</small></div>
-    </> : <p className="empty">Analyze a transaction above to reveal its actual calculation. Then change an input and analyze again to compare the scores.</p>}
+      <div className="score-hero-grid">
+        <RiskGauge risk={result.risk} cutoff={cutoff} />
+        <div className="score-hero-details">
+          <div className="explanation-heading">
+            <div>
+              <h2>Why this score?</h2>
+              <p>Features pull the score left (safer, green) or push it right (riskier, terracotta) from the baseline intercept ({result.intercept.toFixed(3)}).</p>
+            </div>
+          </div>
+          {previous && (
+            <p className="comparison">
+              Previous run: {percent(previous.risk)} · Change: <strong>{result.risk - previous.risk >= 0 ? '+' : ''}{((result.risk - previous.risk) * 100).toFixed(1)} pp</strong>
+            </p>
+          )}
+          <div className="tug-list">
+            {result.contributions.slice(0, 8).map(item => {
+              const widthPct = Math.abs(item.contribution) / largest * 100;
+              const isRaising = item.contribution >= 0;
+              const isSelected = selectedFeature?.feature === item.feature;
+              return (
+                <button
+                  type="button"
+                  key={item.feature}
+                  className={`tug-row ${isSelected ? 'active' : ''}`}
+                  onClick={() => setSelectedFeature(isSelected ? null : item)}
+                >
+                  <span className="tug-name">{item.feature}</span>
+                  <div className="tug-track">
+                    <div className="tug-half left">
+                      {!isRaising && <i className="lowering" style={{ width: `${widthPct}%` }} />}
+                    </div>
+                    <span className="tug-axis" />
+                    <div className="tug-half right">
+                      {isRaising && <i className="raising" style={{ width: `${widthPct}%` }} />}
+                    </div>
+                  </div>
+                  <strong className={isRaising ? 'val-up' : 'val-down'}>
+                    {isRaising ? '+' : ''}{item.contribution.toFixed(3)}
+                  </strong>
+                </button>
+              );
+            })}
+          </div>
+          {selectedFeature && (
+            <div className="feature-callout" role="status">
+              <strong>{selectedFeature.feature}</strong> shifted the log-odds by{' '}
+              <strong>{selectedFeature.contribution >= 0 ? '+' : ''}{selectedFeature.contribution.toFixed(4)}</strong>{' '}
+              ({selectedFeature.contribution >= 0 ? 'increases' : 'decreases'} estimated fraud risk).
+            </div>
+          )}
+          <p className="explain-note">Click any bar above to inspect its exact log-odds impact. Showing top 8 contributors.</p>
+        </div>
+      </div>
+
+      <ModelCharts result={result} previous={previous} cutoff={cutoff} />
+
+      <div className="threshold-lab">
+        <div className="threshold-head">
+          <div>
+            <h2>Where would you draw the line?</h2>
+            <p>Drag the demo cutoff to see how the decision boundary shifts on the curve and gauge above.</p>
+          </div>
+          <div className="cutoff-pill-group">
+            <button type="button" className="cutoff-preset" onClick={() => setCutoff(10)}>10% (High Recall)</button>
+            <button type="button" className="cutoff-preset" onClick={() => setCutoff(14.5)}>14.5% (Official F1)</button>
+            <button type="button" className="cutoff-preset" onClick={() => setCutoff(40)}>40% (High Precision)</button>
+          </div>
+        </div>
+        <label>
+          <span>Demo cutoff: <strong>{cutoff}%</strong> · <em>{cutoffZone}</em></span>
+          <input type="range" min="1" max="99" step="0.5" value={cutoff} onChange={event => setCutoff(Number(event.target.value))} />
+        </label>
+        <p aria-live="polite">
+          <strong>{result.risk >= cutoff / 100 ? 'Flagged at this demo cutoff' : 'Below this demo cutoff'}</strong> · Official model cutoff: {percent(result.threshold)}
+        </p>
+        <small>This slider only changes the demonstration. The submission and backend cutoff stay at {percent(result.threshold)}.</small>
+      </div>
+
+      <details>
+        <summary>See the exact calculation ({result.contributions.length} prepared features)</summary>
+        <p>Starting score {result.intercept.toFixed(4)} + all feature contributions = {result.log_odds.toFixed(4)}.</p>
+        <p>Probability = 1 / (1 + exp(−score)) = {percent(result.risk)}.</p>
+        <table>
+          <thead><tr><th>Prepared feature</th><th>Contribution</th></tr></thead>
+          <tbody>{result.contributions.map(item => <tr key={item.feature}><td>{item.feature}</td><td>{item.contribution >= 0 ? '+' : ''}{item.contribution.toFixed(4)}</td></tr>)}</tbody>
+        </table>
+      </details>
+    </> : <p className="empty">Loading initial transaction analysis…</p>}
   </section>;
 }
 
 function Predictor({ explain = false }) {
+  const [values, setValues] = useState(() => {
+    const init = {};
+    fields.forEach(f => { init[f.name] = f.options ? (Array.isArray(f.options[0]) ? f.options[0][0] : f.options[0]) : f.value; });
+    return explain ? SCENARIO_PRESETS[0].values : init;
+  });
+  const [activePreset, setActivePreset] = useState(explain ? SCENARIO_PRESETS[0].id : null);
   const [result, setResult] = useState(null);
   const [previous, setPrevious] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  async function submit(event) {
-    event.preventDefault(); setBusy(true); setError('');
-    const payload = Object.fromEntries(new FormData(event.currentTarget));
-    try { const next = await api('/api/predict', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); setPrevious(result); setResult(next); }
-    catch (err) { setError(err.message); }
-    finally { setBusy(false); }
+
+  async function runPrediction(payload) {
+    setBusy(true);
+    setError('');
+    try {
+      const next = await api('/api/predict', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      setPrevious(curr => curr ? result : null);
+      setResult(prev => {
+        if (prev) setPrevious(prev);
+        return next;
+      });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   }
+
+  useEffect(() => {
+    if (explain) runPrediction(values);
+  }, []);
+
+  function handleFieldChange(name, value) {
+    setActivePreset(null);
+    setValues(prev => ({ ...prev, [name]: value }));
+  }
+
+  function applyPreset(preset) {
+    setActivePreset(preset.id);
+    setValues(preset.values);
+    runPrediction(preset.values);
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    runPrediction(values);
+  }
+
   return <section id="sandbox" className="card sandbox">
-    <div className="section-head"><div><div className="eyebrow">03 / EXPLORE</div><h2>Try a transaction</h2><p>A small change can tell a different story. Explore the model below.</p></div></div>
-    <form onSubmit={submit}><div className="form-grid">{fields.map(field => <label key={field.name}>{field.label}
-      {field.options ? <select name={field.name} defaultValue={Array.isArray(field.options[0]) ? field.options[0][0] : field.options[0]}>{field.options.map(option => { const [value, label] = Array.isArray(option) ? option : [option, option]; return <option key={value} value={value}>{label}</option>; })}</select>
-        : <input name={field.name} type="number" min="0" max={field.max} step={field.step || '1'} defaultValue={field.value} required />}
-    </label>)}</div><div className="form-actions"><button type="submit" disabled={busy}>{busy ? 'Analyzing...' : 'Analyze transaction'}</button>
-      <div role="status" aria-live="polite">{error && <span>{error}</span>}{result && <><strong>{result.fraud ? 'Flagged for review' : 'Below review threshold'}</strong> · {percent(result.risk)} risk<br /><small>Top signals: {result.signals.join(', ')}</small></>}</div>
-    </div></form>
+    <div className="section-head">
+      <div>
+        <div className="eyebrow">03 / EXPLORE</div>
+        <h2>Try a transaction</h2>
+        <p>{explain ? 'Pick a preset scenario or adjust any input below to watch the model recalculate in real time.' : 'A small change can tell a different story. Explore the model below.'}</p>
+      </div>
+    </div>
+    {explain && (
+      <div className="preset-bar" role="group" aria-label="Example transaction scenarios">
+        <span>Quick scenarios:</span>
+        {SCENARIO_PRESETS.map(preset => (
+          <button
+            key={preset.id}
+            type="button"
+            className={`preset-chip ${activePreset === preset.id ? 'active' : ''}`}
+            onClick={() => applyPreset(preset)}
+            disabled={busy}
+          >
+            <strong>{preset.label}</strong>
+            <small>{preset.tag}</small>
+          </button>
+        ))}
+      </div>
+    )}
+    <form onSubmit={submit}>
+      <div className="form-grid">
+        {fields.map(field => (
+          <label key={field.name}>
+            {field.label}
+            {field.options ? (
+              <select name={field.name} value={values[field.name]} onChange={e => handleFieldChange(field.name, e.target.value)}>
+                {field.options.map(option => {
+                  const [value, label] = Array.isArray(option) ? option : [option, option];
+                  return <option key={value} value={value}>{label}</option>;
+                })}
+              </select>
+            ) : (
+              <input
+                name={field.name}
+                type="number"
+                min="0"
+                max={field.max}
+                step={field.step || '1'}
+                value={values[field.name]}
+                onChange={e => handleFieldChange(field.name, e.target.value)}
+                required
+              />
+            )}
+          </label>
+        ))}
+      </div>
+      <div className="form-actions">
+        <button type="submit" disabled={busy}>{busy ? 'Analyzing...' : 'Analyze transaction'}</button>
+        <div role="status" aria-live="polite">
+          {error && <span>{error}</span>}
+          {result && <><strong>{result.fraud ? 'Flagged for review' : 'Below review threshold'}</strong> · {percent(result.risk)} risk<br /><small>Top signals: {result.signals.join(', ')}</small></>}
+        </div>
+      </div>
+    </form>
     {explain ? <ModelStory result={result} previous={previous} /> : <p className="explainer-link"><a href="/how-it-works">Explore the model visually on the How it works page</a></p>}
   </section>;
 }
