@@ -21,6 +21,18 @@ See `validation_results.json` for the current cross-validation scores. Those sco
 
 Open `fraud_radar.html` in any browser. It runs offline and lets judges search all 2,000 transactions, filter the review queue, inspect risk scores, and see each transaction's top positive model contributions. `make_demo.py` rebuilds it from the same selected model and threshold used for `predictions.csv`, so the demo and submission stay aligned. The dashboard is an explanation layer; the competition evaluates the CSV predictions.
 
+## Frontend and backend app
+
+Start the local web app with:
+
+```sh
+OPENBLAS_NUM_THREADS=1 .venv/bin/python app.py
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The frontend is in `web/`; `app.py` serves it and provides the JSON API. The investigation queue, transaction details, and live predictor all request model scores from the backend. The server listens on your computer only. Press Ctrl+C to stop it.
+
+API routes: `GET /api/summary`, `GET /api/transactions`, `GET /api/transactions/<id>`, and `POST /api/predict`. The prediction endpoint validates fields before scoring. The existing `train.py` still creates the official `predictions.csv` submission.
+
 ## How to explain the model
 
 The selected logistic regression assigns each transaction a fraud probability from its transaction and account fields. In the model fit on all training rows, higher location risk, merchant risk, amount, recent transaction count, failed attempts, and a new device raise that probability. Older accounts tend to lower it. These are associations in this dataset, not proof that any field causes fraud. The final 0.20 cutoff was chosen for F1 on held-out predictions; it is lower than the default 0.50 because fraud is uncommon (778 of 8,000 training rows).
