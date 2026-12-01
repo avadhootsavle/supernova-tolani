@@ -108,7 +108,8 @@ class Handler(BaseHTTPRequestHandler):
             i = case_index[transaction_id]
             return self.respond(200, {**cases[i], "signals": explain(test.iloc[[i]])})
         assets = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
-                  "/styles.css": ("styles.css", "text/css")}
+                  "/styles.css": ("styles.css", "text/css"),
+                  "/terms": ("terms.html", "text/html"), "/privacy": ("privacy.html", "text/html")}
         if url.path not in assets:
             return self.respond(404, {"error": "Not found."})
         filename, content_type = assets[url.path]
