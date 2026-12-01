@@ -10,8 +10,12 @@ python3 -m venv .venv
 .venv/bin/python train.py
 ```
 
-`train.py` compares logistic regression, extra trees, and histogram gradient boosting using five stratified folds. It chooses the model and probability threshold with the highest validation F1, then fits that model on all 8,000 labeled rows and writes `predictions.csv`. The script checks the submission columns, row order, and binary predictions against the provided sample.
+`train.py` compares six candidates: standard, interaction, and class-balanced logistic regression; extra trees; and two histogram gradient boosting settings. Each candidate is evaluated using five stratified folds with three random splits. The three held-out probability estimates per row are averaged before choosing the model and probability threshold with the highest validation F1. The script then fits that model on all 8,000 labeled rows and writes `predictions.csv`. It checks the submission columns, row order, and binary predictions against the provided sample.
 
 The model uses the transaction fields except `transaction_id`, plus amount relative to the account's average and a night transaction flag. Missing values are filled within each training fold, so validation does not use information from its held-out fold.
 
 See `validation_results.json` for the current cross-validation scores. Those scores estimate performance; the organizers' hidden test score may differ.
+
+## How to explain the model
+
+The selected logistic regression assigns each transaction a fraud probability from its transaction and account fields. In the model fit on all training rows, higher location risk, merchant risk, amount, recent transaction count, failed attempts, and a new device raise that probability. Older accounts tend to lower it. These are associations in this dataset, not proof that any field causes fraud. The final 0.20 cutoff was chosen for F1 on held-out predictions; it is lower than the default 0.50 because fraud is uncommon (778 of 8,000 training rows).

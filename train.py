@@ -13,7 +13,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import f1_score, precision_score, recall_score
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, PolynomialFeatures, StandardScaler
 
 
 ROOT = Path(__file__).resolve().parent
@@ -36,8 +36,11 @@ def make_models(x):
     ])
     return {
         "logistic_regression": make_pipeline(preprocessing, LogisticRegression(max_iter=1000)),
+        "logistic_interactions": make_pipeline(preprocessing, PolynomialFeatures(degree=2, interaction_only=True, include_bias=False), LogisticRegression(C=0.1, max_iter=2000)),
+        "logistic_balanced": make_pipeline(preprocessing, LogisticRegression(C=0.1, class_weight="balanced", max_iter=1000)),
         "extra_trees": make_pipeline(preprocessing, ExtraTreesClassifier(n_estimators=300, min_samples_leaf=3, max_features=0.8, n_jobs=-1, random_state=42)),
         "hist_gradient_boosting": make_pipeline(preprocessing, HistGradientBoostingClassifier(max_iter=200, max_leaf_nodes=15, learning_rate=0.05, l2_regularization=1, random_state=42)),
+        "shallow_boosting": make_pipeline(preprocessing, HistGradientBoostingClassifier(max_iter=150, max_leaf_nodes=5, learning_rate=0.04, l2_regularization=5, random_state=42)),
     }
 
 
@@ -60,10 +63,13 @@ def main():
     sample = pd.read_csv(ROOT / "sample_submission.csv")
     x, y = features(train), train["fraud"]
     models = make_models(x)
-    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
     results = {}
     for name, model in models.items():
-        probabilities = cross_val_predict(model, x, y, cv=cv, method="predict_proba", n_jobs=-1)[:, 1]
+        predictions = []
+        for seed in (42, 123, 2026):
+            cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=seed)
+            predictions.append(cross_val_predict(model, x, y, cv=cv, method="predict_proba", n_jobs=-1)[:, 1])
+        probabilities = np.mean(predictions, axis=0)
         results[name] = best_threshold(y, probabilities)
         print(name, results[name], flush=True)
 
