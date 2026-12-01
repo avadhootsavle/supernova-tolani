@@ -41,7 +41,9 @@ npm run build
 
 Then restart `app.py` to serve the new build. During development, `npm run dev` starts Vite at `http://127.0.0.1:5173` and proxies `/api` to the Python backend on port 8000.
 
-API routes: `GET /api/summary`, `GET /api/transactions`, `GET /api/transactions/<id>`, and `POST /api/predict`. The prediction endpoint validates fields before scoring. The existing `train.py` still creates the official `predictions.csv` submission.
+API routes: `GET /api/summary`, `GET /api/transactions`, `GET /api/transactions/<id>`, `POST /api/predict`, and `POST /api/batch`. The prediction endpoints validate fields before scoring. The existing `train.py` still creates the official `predictions.csv` submission.
+
+The [CSV upload page](http://127.0.0.1:8000/batch) accepts a UTF-8 CSV with the same fields as `test.csv`, up to 2 MB and 10,000 rows. It reports missing columns, malformed rows, invalid values, and duplicate transaction IDs. A valid file returns risk scores and decisions in the original row order and offers a downloadable CSV. Uploads are handled in memory by the local server and do not replace the competition submission.
 
 ## How to explain the model
 

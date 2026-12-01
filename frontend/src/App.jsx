@@ -24,6 +24,41 @@ const fields = [
   { label: 'International', name: 'international_transaction', options: [['0', 'No'], ['1', 'Yes']] },
 ];
 
+const batchColumns = ['transaction_id', ...fields.map(field => field.name)];
+function downloadCsv(filename, rows) {
+  const content = rows.map(row => row.map(cell => `"${String(cell).replaceAll('"', '""')}"`).join(',')).join('\n') + '\n';
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a'); link.href = url; link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function BatchPage() {
+  const [file, setFile] = useState(null);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const [details, setDetails] = useState([]);
+  const [busy, setBusy] = useState(false);
+  async function upload(event) {
+    event.preventDefault(); if (!file) return;
+    setBusy(true); setError(''); setDetails([]); setResult(null);
+    try {
+      const response = await fetch('/api/batch', { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: file });
+      const data = await response.json();
+      if (!response.ok) { setDetails(data.details || []); throw new Error(data.error || 'Upload failed.'); }
+      setResult(data);
+    } catch (problem) { setError(problem.message); }
+    finally { setBusy(false); }
+  }
+  return <main className="batch-page"><a className="back-link" href="/">Back to transaction dashboard</a>
+    <header><div><div className="eyebrow">SATARK / BATCH REVIEW</div><h1>Bring your own<br /><em>transactions.</em></h1><p>Upload a CSV to screen transactions together. Fix errors before any predictions are made.</p></div></header>
+    <section className="card"><div className="eyebrow">01 / UPLOAD</div><h2>Check a CSV file</h2><p>Use the same columns as test.csv, including transaction_id. Up to 10,000 rows and 2 MB. Blank device type, location risk, merchant risk and average amount are allowed.</p>
+      <form onSubmit={upload} className="batch-form"><label htmlFor="batch-file">Choose a CSV file</label><input id="batch-file" type="file" accept=".csv,text/csv" onChange={event => { setFile(event.target.files?.[0] || null); setResult(null); setError(''); setDetails([]); }} required /><button type="submit" disabled={!file || busy}>{busy ? 'Checking and scoring...' : 'Check and score file'}</button></form>
+      <button type="button" className="text-button" onClick={() => downloadCsv('fraud_radar_template.csv', [batchColumns, ['EXAMPLE001', ...fields.map(field => field.options ? (Array.isArray(field.options[0]) ? field.options[0][0] : field.options[0]) : field.value)]])}>Download CSV template</button>
+      {error && <div className="upload-error" role="alert"><strong>{error}</strong>{details.length > 0 && <ul>{details.map((detail, index) => <li key={index}>{detail}</li>)}</ul>}</div>}
+      {result && <div className="upload-success" role="status"><h2>File ready</h2><p>{result.total} transactions screened · {result.flagged} flagged for review</p><button type="button" onClick={() => downloadCsv('fraud_radar_predictions.csv', [['transaction_id','fraud','risk'], ...result.predictions.map(row => [row.transaction_id,row.fraud,row.risk])])}>Download predictions CSV</button><div className="batch-preview"><table><thead><tr><th>Transaction ID</th><th>Decision</th><th>Risk</th></tr></thead><tbody>{result.predictions.slice(0, 10).map(row => <tr key={row.transaction_id}><td>{row.transaction_id}</td><td>{row.fraud ? 'Flagged' : 'Clear'}</td><td>{percent(row.risk)}</td></tr>)}</tbody></table></div></div>}
+    </section><p className="batch-note">Files are processed by the local Python server in memory. The upload does not change the official hackathon submission.</p>
+  </main>;
+}
+
 function Policy({ type }) {
   const privacy = type === 'privacy';
   return <main className="legal">
@@ -150,7 +185,7 @@ function Dashboard() {
     catch (err) { setListError(err.message); }
   }
   return <div className="shell">
-    <aside className="sidebar"><div className="brand"><span className="local-word" lang="hi">सतर्क</span>FRAUD RADAR<small>SUPERNOVA / TRANSACTION INTELLIGENCE</small></div><nav aria-label="Main navigation"><a href="#overview" className="active">Overview</a><a href="#queue">Investigation queue</a><a href="#sandbox">Live predictor</a><a href="/how-it-works">How it works</a></nav><div className="side-note"><span className="side-caption" lang="hi">हर लेनदेन पर नज़र</span><br /><span>Thoughtful review.<br />Clearer decisions.</span></div></aside>
+    <aside className="sidebar"><div className="brand"><span className="local-word" lang="hi">सतर्क</span>FRAUD RADAR<small>SUPERNOVA / TRANSACTION INTELLIGENCE</small></div><nav aria-label="Main navigation"><a href="#overview" className="active">Overview</a><a href="#queue">Investigation queue</a><a href="#sandbox">Live predictor</a><a href="/how-it-works">How it works</a><a href="/batch">Upload CSV</a></nav><div className="side-note"><span className="side-caption" lang="hi">हर लेनदेन पर नज़र</span><br /><span>Thoughtful review.<br />Clearer decisions.</span></div></aside>
     <main id="overview"><header><div><div className="eyebrow">YOUR TRANSACTION REVIEW DESK</div><h1>Every transaction.<br /><em>A closer look.</em></h1><p>Understand the signals behind everyday digital payments.<br />Review with context. Decide with care.</p></div><div className="status"><i /> {summary ? "Model connected" : "Connecting model"}</div></header>
       {summaryError && <p role="alert">Backend unavailable: {summaryError}</p>}
       <section className="metrics" aria-label="Model summary"><Metric label="Transactions screened" value={summary?.total.toLocaleString()} note="Hidden test set" loading={!summary} /><Metric label="Flagged for review" value={summary?.flagged} note="Model decisions" loading={!summary} /><Metric label="Decision threshold" value={summary && percent(summary.threshold)} note="Selected on validation" loading={!summary} /><Metric label="Validation F1" value={summary?.validation_f1.toFixed(4)} note="Repeated stratified folds" loading={!summary} /></section>
@@ -164,6 +199,7 @@ function Dashboard() {
 
 export default function App() {
   const path = window.location.pathname;
+  if (path === '/batch') return <BatchPage />;
   if (path === '/how-it-works') return <main className="explain-page"><a className="back-link" href="/">Back to transaction dashboard</a><header><div><div className="eyebrow">SATARK / MODEL EXPLORER</div><h1>See how a<br /><em>decision takes shape.</em></h1><p>A visual guide to the actual model. Enter a transaction, inspect the curve, and explore the cutoff.</p></div></header><Predictor explain /><footer>Graphs show the fitted model's calculations and associations. The demo cutoff does not change the official submission. <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></footer></main>;
   if (path === '/terms'  || path === '/privacy') return <Policy type={path.slice(1)} />;
   return <Dashboard />;

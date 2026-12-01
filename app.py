@@ -2,6 +2,9 @@
 
 import json
 import mimetypes
+import csv
+import io
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -69,6 +72,9 @@ def validate(payload):
         raise ValueError("Submit a transaction object.")
     clean = {}
     for field, (low, high) in numeric_fields.items():
+        if field in {"location_risk", "merchant_risk", "average_transaction_amount"} and pd.isna(payload.get(field)):
+            clean[field] = np.nan
+            continue
         try:
             value = float(payload[field])
         except (KeyError, TypeError, ValueError):
@@ -79,10 +85,67 @@ def validate(payload):
     for field, choices in {"transaction_type": {"Card", "NetBanking", "UPI", "Wallet"},
                            "device_type": {"Android", "iOS", "Windows", "Mac", "Other"}}.items():
         value = payload.get(field)
+        if field == "device_type" and pd.isna(value):
+            clean[field] = np.nan
+            continue
         if value not in choices:
             raise ValueError(f"{field} must be one of: {', '.join(sorted(choices))}.")
         clean[field] = value
     return clean
+
+
+def score_csv(body):
+    try:
+        content = body.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("The file is not valid UTF-8 CSV text.") from None
+    reader = csv.DictReader(io.StringIO(content, newline=""), strict=True)
+    header = reader.fieldnames
+    if not header:
+        raise ValueError("The CSV is empty or has no header row.")
+    if len(header) != len(set(header)):
+        raise ValueError("The CSV has duplicate column names.")
+    required = {"transaction_id", *numeric_fields, "transaction_type", "device_type"}
+    missing = sorted(required - set(header))
+    if missing:
+        raise ValueError("Missing columns: " + ", ".join(missing))
+    rows, ids, errors = [], [], []
+    seen = set()
+    optional = {"device_type", "location_risk", "merchant_risk", "average_transaction_amount"}
+    try:
+        for row in reader:
+            line = reader.line_num
+            if len(rows) + len(errors) >= 10000:
+                raise ValueError("The CSV exceeds the 10,000-row limit.")
+            if None in row or any(value is None for value in row.values()):
+                errors.append(f"Row {line}: wrong number of columns.")
+                continue
+            transaction_id = row["transaction_id"].strip()
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", transaction_id) or transaction_id in seen:
+                errors.append(f"Row {line}: transaction_id must be unique and contain only letters, numbers, _ or -.")
+                continue
+            seen.add(transaction_id)
+            try:
+                clean = validate({key: (np.nan if key in optional and value.strip() == ""
+                                        else value.strip()) for key, value in row.items() if key in required})
+            except ValueError as error:
+                errors.append(f"Row {line}: {error}")
+                continue
+            ids.append(transaction_id)
+            rows.append(clean)
+    except csv.Error as error:
+        raise ValueError(f"Malformed CSV near row {reader.line_num}: {error}") from None
+    if errors:
+        return {"valid": False, "error": f"Found {len(errors)} invalid row(s). Fix them and upload again.",
+                "details": errors[:20]}, 400
+    if not rows:
+        raise ValueError("The CSV has no transaction rows.")
+    frame = pd.DataFrame(rows)
+    probabilities = model.predict_proba(features(frame))[:, 1]
+    predictions = [{"transaction_id": transaction_id, "fraud": int(probability >= threshold),
+                    "risk": round(float(probability), 4)} for transaction_id, probability in zip(ids, probabilities)]
+    return {"valid": True, "total": len(predictions),
+            "flagged": sum(row["fraud"] for row in predictions), "predictions": predictions}, 200
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -116,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(404, {"error": "Transaction not found."})
             i = case_index[transaction_id]
             return self.respond(200, {**cases[i], "signals": explain(test.iloc[[i]])})
-        if url.path in {"/", "/terms", "/privacy", "/how-it-works"}:
+        if url.path in {"/", "/terms", "/privacy", "/how-it-works", "/batch"}:
             asset = WEB / "index.html"
         elif url.path.startswith("/assets/"):
             asset = (WEB / url.path.lstrip("/")).resolve()
@@ -135,12 +198,16 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if self.path != "/api/predict":
+        if self.path not in {"/api/predict", "/api/batch"}:
             return self.respond(404, {"error": "Not found."})
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 16_384:
+            limit = 2_000_000 if self.path == "/api/batch" else 16_384
+            if not 0 < length <= limit:
                 raise ValueError("Request body is empty or too large.")
+            if self.path == "/api/batch":
+                result, status = score_csv(self.rfile.read(length))
+                return self.respond(status, result)
             payload = json.loads(self.rfile.read(length))
             row = validate(payload)
             return self.respond(200, score(pd.DataFrame([row])))
