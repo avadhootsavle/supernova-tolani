@@ -8,6 +8,7 @@ The challenge asks for binary fraud predictions for 2,000 transactions. The rank
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python train.py
+.venv/bin/python make_demo.py
 ```
 
 `train.py` compares six candidates: standard, interaction, and class-balanced logistic regression; extra trees; and two histogram gradient boosting settings. Each candidate is evaluated using five stratified folds with three random splits. The three held-out probability estimates per row are averaged before choosing the model and probability threshold with the highest validation F1. The script then fits that model on all 8,000 labeled rows and writes `predictions.csv`. It checks the submission columns, row order, and binary predictions against the provided sample.
@@ -15,6 +16,10 @@ python3 -m venv .venv
 The model uses the transaction fields except `transaction_id`, plus amount relative to the account's average and a night transaction flag. Missing values are filled within each training fold, so validation does not use information from its held-out fold.
 
 See `validation_results.json` for the current cross-validation scores. Those scores estimate performance; the organizers' hidden test score may differ.
+
+## Fraud Radar demo
+
+Open `fraud_radar.html` in any browser. It runs offline and lets judges search all 2,000 transactions, filter the review queue, inspect risk scores, and see each transaction's top positive model contributions. `make_demo.py` rebuilds it from the same selected model and threshold used for `predictions.csv`, so the demo and submission stay aligned. The dashboard is an explanation layer; the competition evaluates the CSV predictions.
 
 ## How to explain the model
 
